@@ -729,6 +729,16 @@ namespace ApexSenseBridgeTray
                 if (currentTabIndex == 0)
                 {
                     if (dashboardNavRow == 1) SetDashboardNav(0, dashboardJumpCol);
+                    else if (dashboardNavRow == 0)
+                    {
+                        var items = GetDashboardActionItems();
+                        var current = dashboardJumpCol >= 0 && dashboardJumpCol < items.Length ? items[dashboardJumpCol] : null;
+                        if (current == PnlManualBridgeWait)
+                        {
+                            int tileCol = Array.IndexOf(items, TileManualBridge);
+                            if (tileCol >= 0) SetDashboardNav(0, tileCol);
+                        }
+                    }
                 }
                 else if (currentTabIndex == 1)
                 {
@@ -759,7 +769,15 @@ namespace ApexSenseBridgeTray
         {
                 if (currentTabIndex == 0)
                 {
-                    if (dashboardNavRow == 0) SetDashboardNav(1, dashboardShelfIndex);
+                    if (dashboardNavRow == 0)
+                    {
+                        var items = GetDashboardActionItems();
+                        var current = dashboardJumpCol >= 0 && dashboardJumpCol < items.Length ? items[dashboardJumpCol] : null;
+                        int waitCol = current == TileManualBridge && PnlManualBridgeWait != null && PnlManualBridgeWait.Visibility == Visibility.Visible
+                            ? Array.IndexOf(items, PnlManualBridgeWait) : -1;
+                        if (waitCol >= 0) SetDashboardNav(0, waitCol);
+                        else SetDashboardNav(1, dashboardShelfIndex);
+                    }
                 }
                 else if (currentTabIndex == 1)
                 {
