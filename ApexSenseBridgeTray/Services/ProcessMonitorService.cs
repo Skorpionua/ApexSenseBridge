@@ -47,6 +47,12 @@ namespace ApexSenseBridgeTray.Services
         private DateTime nextForegroundCheckUtc;
         private DateTime nextPreparedLaunchCheckUtc;
 
+        // Manual-bridge "wait forever" supervision state (guarded by sessionStateLock).
+        private DateTime manualBridgeNextRetryUtc = DateTime.MinValue;
+        private int manualBridgeConsecutiveFailures;
+        private bool manualBridgeSupervisionPending;
+        private bool manualBridgeSupervising;
+
         public event Action<SupportedGame, string> GameDetected;
         public event Action<string> GameExited;
         public event Action<SupportedGame> ManualFixRequired;
@@ -60,6 +66,11 @@ namespace ApexSenseBridgeTray.Services
         public bool HasPreparedLaunch
         {
             get { lock (sessionStateLock) return preparedLaunch.IsActive; }
+        }
+
+        public bool IsManualBridgeSupervising
+        {
+            get { return manualBridgeSupervising; }
         }
 
         public void TrackPreparedLaunch(string executablePath, string sessionTitle, uint processId)
@@ -76,6 +87,17 @@ namespace ApexSenseBridgeTray.Services
         public void CancelPreparedLaunch()
         {
             lock (sessionStateLock) preparedLaunch.Clear();
+        }
+
+        public void ResetManualBridgeSupervision()
+        {
+            lock (sessionStateLock)
+            {
+                manualBridgeNextRetryUtc = DateTime.MinValue;
+                manualBridgeConsecutiveFailures = 0;
+                manualBridgeSupervisionPending = false;
+                manualBridgeSupervising = false;
+            }
         }
 
         public void RetryPausedStarts()
@@ -238,6 +260,105 @@ namespace ApexSenseBridgeTray.Services
             ThreadPool.QueueUserWorkItem(_ => OnPollTick(null));
         }
 
+        /// <summary>
+        /// Restarts a dead manual-bridge session when "wait forever" is enabled.
+        /// Called from the poll tick before the AutoDetectGames early-return so
+        /// supervision works even with automatic detection disabled (review Finding 1).
+        /// </summary>
+        private void TrySuperviseManualBridge()
+        {
+            if (settings == null || !settings.ManualBridgeWaitForever) return;
+            if (!IsManualBridgeMode()) return;
+            if (sessionManager.IsSessionActive || sessionManager.IsBusy) return;
+
+            lock (sessionStateLock)
+            {
+                if (manualBridgeSupervisionPending) return;
+                if (DateTime.UtcNow < manualBridgeNextRetryUtc) return;
+                manualBridgeSupervisionPending = true;
+            }
+
+            string error;
+            int exitCode;
+            bool started;
+            try
+            {
+                // Review Finding 2: clear any recovery block left by a previous
+                // unexpected exit so StartSession does not refuse with RecoveryBusy.
+                if (sessionManager.AutomaticActivationBlocked)
+                    sessionManager.StopSession("Manual bridge supervision: clearing recovery block");
+
+                started = sessionManager.StartSession(
+                    LocalizationManager.Get("Loc_ManualBridgeGameTitle"), "standard", settings, 0,
+                    out error, out exitCode);
+            }
+            catch (Exception ex)
+            {
+                started = false;
+                error = ex.Message;
+                exitCode = -1;
+            }
+
+            bool shouldStopOrphan = false;
+            string logMessage = null;
+
+            lock (sessionStateLock)
+            {
+                manualBridgeSupervisionPending = false;
+
+                if (started)
+                {
+                    // Review Finding 4: the user may have disabled manual bridge
+                    // while StartSession was blocking. Stop the orphaned session.
+                    if (!IsManualBridgeMode())
+                    {
+                        shouldStopOrphan = true;
+                        manualBridgeSupervising = false;
+                    }
+                    else
+                    {
+                        // Review Finding 5: reset to MinValue, not MaxValue.
+                        // The !IsSessionActive gate prevents spurious firing while alive.
+                        manualBridgeConsecutiveFailures = 0;
+                        manualBridgeNextRetryUtc = DateTime.MinValue;
+                        manualBridgeSupervising = false;
+                        logMessage = "Manual bridge supervision: session restarted successfully.";
+                    }
+                }
+                else if (exitCode == StartRetryPolicy.IdentityCheckFailedExitCode)
+                {
+                    manualBridgeSupervising = true;
+                    manualBridgeConsecutiveFailures++;
+                    int delaySec = Math.Min(1 << Math.Min(manualBridgeConsecutiveFailures, 4), 15);
+                    manualBridgeNextRetryUtc = DateTime.UtcNow.AddSeconds(delaySec);
+                    logMessage = string.Format(CultureInfo.InvariantCulture,
+                        "Manual bridge supervision: controller not found (attempt {0}). Next retry in {1} s.",
+                        manualBridgeConsecutiveFailures, delaySec);
+                }
+                else
+                {
+                    manualBridgeSupervising = true;
+                    manualBridgeConsecutiveFailures++;
+                    if (manualBridgeConsecutiveFailures >= 3)
+                    {
+                        manualBridgeNextRetryUtc = DateTime.MaxValue;
+                        manualBridgeSupervising = false;
+                    }
+                    else
+                    {
+                        manualBridgeNextRetryUtc = DateTime.UtcNow.AddSeconds(10);
+                    }
+                    logMessage = string.Format(CultureInfo.InvariantCulture,
+                        "Manual bridge supervision: start failed (code {0}): {1}",
+                        exitCode, error);
+                }
+            }
+
+            if (logMessage != null) LogDetection(logMessage);
+            if (shouldStopOrphan)
+                sessionManager.StopSession("Manual bridge disabled during supervision start");
+        }
+
         private void OnPollTick(object state)
         {
             if (isDisposed) return;
@@ -251,6 +372,10 @@ namespace ApexSenseBridgeTray.Services
             {
                 PruneExitedTrackedProcesses();
                 PruneStartRetries();
+
+                // Manual-bridge supervision: placed before the AutoDetectGames
+                // early-return so it works even with detection off (Finding 1).
+                TrySuperviseManualBridge();
 
                 if (!IsManualBridgeMode()) CancelPreparedLaunch();
                 else if (DateTime.UtcNow >= nextPreparedLaunchCheckUtc)

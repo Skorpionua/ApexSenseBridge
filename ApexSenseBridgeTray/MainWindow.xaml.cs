@@ -80,6 +80,10 @@ namespace ApexSenseBridgeTray
             ChkNotifications.IsChecked = settings.EnableNotifications;
             ChkSyncLightbar.IsChecked = settings.SyncLightbar;
             ChkManualBridge.IsChecked = settings.ForcedProfile == "standard";
+            ChkManualBridgeWait.IsChecked = settings.ManualBridgeWaitForever;
+            if (NavManualBridgeWait != null)
+                NavManualBridgeWait.Visibility = settings.ForcedProfile == "standard"
+                    ? Visibility.Visible : Visibility.Collapsed;
 
             if (updateChecker != null)
             {
@@ -328,6 +332,9 @@ namespace ApexSenseBridgeTray
             monitorService.CancelPreparedLaunch();
             settings.ForcedProfile = isManual ? "standard" : "none";
             settings.Save();
+            monitorService.ResetManualBridgeSupervision();
+            if (NavManualBridgeWait != null)
+                NavManualBridgeWait.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
 
             if (isManual)
             {
@@ -377,6 +384,19 @@ namespace ApexSenseBridgeTray
         private void OnNavItemManualBridgeClick(object sender, MouseButtonEventArgs e)
         {
             ChkManualBridge.IsChecked = !ChkManualBridge.IsChecked;
+        }
+
+        private void OnNavItemManualBridgeWaitClick(object sender, MouseButtonEventArgs e)
+        {
+            ChkManualBridgeWait.IsChecked = !ChkManualBridgeWait.IsChecked;
+        }
+
+        private void OnManualBridgeWaitChanged(object sender, RoutedEventArgs e)
+        {
+            if (!isInitialized) return;
+            settings.ManualBridgeWaitForever = ChkManualBridgeWait.IsChecked == true;
+            settings.Save();
+            monitorService.ResetManualBridgeSupervision();
         }
 
         private async void OnUpdateDatabaseClick(object sender, RoutedEventArgs e)

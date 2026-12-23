@@ -434,6 +434,21 @@
                         </DockPanel>
                     </Border>
 
+                    <Border x:Name="NavManualBridgeWait" CornerRadius="8" Background="{DynamicResource CardBackground}"
+                            BorderBrush="Transparent" BorderThickness="1.6"
+                            Padding="18,12" Margin="0,0,0,6" Cursor="Hand"
+                            Visibility="Collapsed"
+                            MouseLeftButtonDown="OnNavItemManualBridgeWaitClick">
+                        <DockPanel>
+                            <CheckBox x:Name="ChkManualBridgeWait" Style="{StaticResource ToggleSwitch}"
+                                      DockPanel.Dock="Right" VerticalAlignment="Center"
+                                      Checked="OnManualBridgeWaitChanged" Unchecked="OnManualBridgeWaitChanged"/>
+                            <TextBlock Text="{DynamicResource Loc_ManualBridgeWaitForever}" FontSize="13" FontWeight="Medium"
+                                       Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                                       ToolTip="{DynamicResource Loc_ManualBridgeWaitForeverHint}"/>
+                        </DockPanel>
+                    </Border>
+
                     <Border x:Name="NavLanguage" CornerRadius="8" Background="{DynamicResource CardBackground}"
                             BorderBrush="Transparent" BorderThickness="1.6"
                             Padding="18,12" Margin="0,0,0,6">
