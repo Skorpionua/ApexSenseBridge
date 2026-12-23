@@ -374,9 +374,9 @@ namespace ApexSenseBridgeTray
             if (!navigableOnly || PnlSessionRecovery == null || PnlSessionRecovery.Visibility != Visibility.Visible)
             {
                 if (TileManualBridge != null) items.Add(TileManualBridge);
+                if (PnlManualBridgeWait != null) items.Add(PnlManualBridgeWait);
                 if (TileJumpGames != null) items.Add(TileJumpGames);
                 if (TileJumpLearned != null) items.Add(TileJumpLearned);
-                if (PnlManualBridgeWait != null) items.Add(PnlManualBridgeWait);
             }
             return navigableOnly ? items.Where(IsNavigable).ToArray() : items.ToArray();
         }
@@ -1665,8 +1665,8 @@ namespace ApexSenseBridgeTray
                 DotManualBridgeWaitToggle.Margin = wait ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
                 DotManualBridgeWaitToggle.Fill = wait ? Brushes.White : (Brush)FindResource("TextMuted");
             }
-            // Hiding the toggle while gamepad focus is on it (the last nav item)
-            // would leave the dashboard nav column past the end. Re-clamp it.
+            // Hiding the toggle while gamepad focus is on it would leave the
+            // dashboard nav column past the end. Re-clamp it.
             if (wasVisible && !isManual && isGamepadMode && currentTabIndex == 0 && dashboardNavRow == 0)
             {
                 var navItems = GetDashboardActionItems();
@@ -1682,6 +1682,7 @@ namespace ApexSenseBridgeTray
 
         private void OnToggleManualBridgeWaitClick(object sender, MouseButtonEventArgs e)
         {
+            if (e != null) e.Handled = true;
             if (settings == null) return;
             settings.ManualBridgeWaitForever = !settings.ManualBridgeWaitForever;
             settings.Save();
