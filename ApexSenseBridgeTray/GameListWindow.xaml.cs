@@ -376,6 +376,7 @@ namespace ApexSenseBridgeTray
                 if (TileManualBridge != null) items.Add(TileManualBridge);
                 if (TileJumpGames != null) items.Add(TileJumpGames);
                 if (TileJumpLearned != null) items.Add(TileJumpLearned);
+                if (PnlManualBridgeWait != null) items.Add(PnlManualBridgeWait);
             }
             return navigableOnly ? items.Where(IsNavigable).ToArray() : items.ToArray();
         }
@@ -1031,6 +1032,7 @@ namespace ApexSenseBridgeTray
                     if (item == TileManualBridge) OnToggleManualBridgeClick(null, null);
                     else if (item == TileJumpGames) SetCurrentTab(1);
                     else if (item == TileJumpLearned) SetCurrentTab(2);
+                    else if (item == PnlManualBridgeWait) OnToggleManualBridgeWaitClick(null, null);
                     else if (item is Button button) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
                 else
@@ -1642,11 +1644,51 @@ namespace ApexSenseBridgeTray
                 DotManualBridgeToggle.Margin = isManual ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
                 DotManualBridgeToggle.Fill = isManual ? Brushes.White : (Brush)FindResource("TextMuted");
             }
+            UpdateManualBridgeWaitTile();
+        }
+
+        private void UpdateManualBridgeWaitTile()
+        {
+            bool isManual = settings != null && settings.ForcedProfile == "standard";
+            bool wasVisible = PnlManualBridgeWait != null && PnlManualBridgeWait.Visibility == Visibility.Visible;
+            if (PnlManualBridgeWait != null)
+                PnlManualBridgeWait.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
+            bool wait = settings != null && settings.ManualBridgeWaitForever;
+            if (BadgeManualBridgeWaitToggle != null)
+            {
+                BadgeManualBridgeWaitToggle.Background = wait ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBackground");
+                BadgeManualBridgeWaitToggle.BorderBrush = wait ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBorder");
+            }
+            if (DotManualBridgeWaitToggle != null)
+            {
+                DotManualBridgeWaitToggle.HorizontalAlignment = wait ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+                DotManualBridgeWaitToggle.Margin = wait ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
+                DotManualBridgeWaitToggle.Fill = wait ? Brushes.White : (Brush)FindResource("TextMuted");
+            }
+            // Hiding the toggle while gamepad focus is on it (the last nav item)
+            // would leave the dashboard nav column past the end. Re-clamp it.
+            if (wasVisible && !isManual && isGamepadMode && currentTabIndex == 0 && dashboardNavRow == 0)
+            {
+                var navItems = GetDashboardActionItems();
+                if (navItems.Length > 0 && dashboardJumpCol >= navItems.Length)
+                    SetDashboardNav(0, navItems.Length - 1);
+            }
         }
 
         private void OnToggleManualBridgeClick(object sender, MouseButtonEventArgs e)
         {
             ToggleManualBridge();
+        }
+
+        private void OnToggleManualBridgeWaitClick(object sender, MouseButtonEventArgs e)
+        {
+            if (settings == null) return;
+            settings.ManualBridgeWaitForever = !settings.ManualBridgeWaitForever;
+            settings.Save();
+            monitorService?.ResetManualBridgeSupervision();
+            if (monitorService != null)
+                monitorService.ManualBridgeSessionTitle = LocalizationManager.Get("Loc_ManualBridgeGameTitle");
+            UpdateDashboardStatus();
         }
 
         private async void OnPreparedLaunchClick(object sender, RoutedEventArgs e)
