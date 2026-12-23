@@ -48,6 +48,8 @@ namespace ApexSenseBridgeTray.Services
         private DateTime nextPreparedLaunchCheckUtc;
 
         // Manual-bridge "wait forever" supervision state (guarded by sessionStateLock).
+        /// <summary>Session title for manual-bridge supervision, set by the UI layer.</summary>
+        public string ManualBridgeSessionTitle { get; set; }
         private DateTime manualBridgeNextRetryUtc = DateTime.MinValue;
         private int manualBridgeConsecutiveFailures;
         private bool manualBridgeSupervisionPending;
@@ -289,7 +291,7 @@ namespace ApexSenseBridgeTray.Services
                     sessionManager.StopSession("Manual bridge supervision: clearing recovery block");
 
                 started = sessionManager.StartSession(
-                    LocalizationManager.Get("Loc_ManualBridgeGameTitle"), "standard", settings, 0,
+                    ManualBridgeSessionTitle ?? "Manual bridge", "standard", settings, 0,
                     out error, out exitCode);
             }
             catch (Exception ex)

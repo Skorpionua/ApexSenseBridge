@@ -1760,6 +1760,8 @@ namespace ApexSenseBridgeTray
                 settings.ForcedProfile = "standard";
                 settings.Save();
                 monitorService?.ResetManualBridgeSupervision();
+                if (monitorService != null)
+                    monitorService.ManualBridgeSessionTitle = LocalizationManager.Get("Loc_ManualBridgeGameTitle");
                 if (sessionManager != null && !sessionManager.IsSessionActive)
                 {
                     string error;

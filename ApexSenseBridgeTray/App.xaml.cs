@@ -381,6 +381,7 @@ namespace ApexSenseBridgeTray
                     if (sessionManager.AutomaticActivationBlocked)
                         sessionManager.StopSession("Fresh manual activation requested");
                     monitorService.ResetManualBridgeSupervision();
+                    monitorService.ManualBridgeSessionTitle = sessionTitle;
                     string error;
                     int exitCode;
                     if (!sessionManager.StartSession(sessionTitle, "standard", settings, 0, out error, out exitCode))

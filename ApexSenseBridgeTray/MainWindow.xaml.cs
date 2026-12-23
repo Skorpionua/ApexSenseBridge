@@ -333,6 +333,8 @@ namespace ApexSenseBridgeTray
             settings.ForcedProfile = isManual ? "standard" : "none";
             settings.Save();
             monitorService.ResetManualBridgeSupervision();
+            if (isManual)
+                monitorService.ManualBridgeSessionTitle = LocalizationManager.Get("Loc_ManualBridgeGameTitle");
             if (NavManualBridgeWait != null)
                 NavManualBridgeWait.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
 
