@@ -95,6 +95,7 @@ internal static class TrayLearningTests
             TestStartRetryPolicy();
             TestManualBridgeWaitForeverIsPersisted();
             TestManualBridgeSupervisionBackoff();
+            TestManualBridgeSupervisionGiveUp();
             TestAutomaticStartPause();
             TestIdentityFailureQuickRetry();
             TestPidChurningFailureLoopPauses();
@@ -1035,16 +1036,25 @@ internal static class TrayLearningTests
 
     private static void TestManualBridgeSupervisionBackoff()
     {
-        // The supervision backoff formula: Math.Min(1 << Math.Min(failures, 4), 15)
         int[] expected = { 2, 4, 8, 15, 15, 15 };
         for (int i = 0; i < expected.Length; i++)
         {
             int failures = i + 1;
-            int delay = Math.Min(1 << Math.Min(failures, 4), 15);
+            int delay = StartRetryPolicy.ManualBridgeRetryDelaySeconds(failures);
             Assert(delay == expected[i],
                 string.Format("Supervision backoff for attempt {0} was {1} s, expected {2} s.",
                     failures, delay, expected[i]));
         }
+    }
+
+    private static void TestManualBridgeSupervisionGiveUp()
+    {
+        Assert(!StartRetryPolicy.ManualBridgeGiveUp(StartRetryPolicy.IdentityCheckFailedExitCode, 5),
+            "Identity-check failures retry forever.");
+        Assert(!StartRetryPolicy.ManualBridgeGiveUp(9, 2),
+            "Non-identity failures retry before the limit.");
+        Assert(StartRetryPolicy.ManualBridgeGiveUp(9, 3),
+            "Non-identity failures give up after three consecutive attempts.");
     }
 
     private static void TestTrayStartupOptions()

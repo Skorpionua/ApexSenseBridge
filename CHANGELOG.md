@@ -32,8 +32,8 @@
 ### Added
 
 - **Manual bridge: wait for the controller indefinitely.** The new "Wait for
-  controller indefinitely" toggle (settings window, below the manual-bridge
-  switch) keeps the forced manual bridge armed when the controller is off or
+  controller indefinitely" toggle (home dashboard, inside the manual-bridge
+  tile) keeps the forced manual bridge armed when the controller is off or
   the session dies. The Tray retries starting the bridge with exponential
   backoff (2 s, 4 s, 8 s, then every 15 s) until the controller reappears or
   the user turns manual bridge off. Identity-check failures (exit code 3)
