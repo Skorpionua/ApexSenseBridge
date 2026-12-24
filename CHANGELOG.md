@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Manual bridge: wait for the controller indefinitely.** The new "Wait for
+  controller indefinitely" toggle (home dashboard, inside the manual-bridge
+  tile) keeps the forced manual bridge armed when the controller is off or
+  the session dies. With the toggle on, the Tray starts the bridge in the
+  background and retries it. While the controller is not found, it retries
+  after 2 s, 4 s and 8 s, then every 15 s, without end, and the dashboard
+  shows "Waiting for controller". Any other failure, and a session that
+  stops after it had started, is retried after 2 s and then after 10 s. The
+  third such failure in a row stops the retries and the dashboard offers
+  **Retry**. The Tray notifies about an identity-check failure once per
+  wait, not at every retry. A game started with **Launch a game (.exe)** is
+  restarted with its own profile. Turning the toggle off while the bridge is
+  not running turns the manual bridge off. The toggle persists across Tray
+  restarts. The manual-bridge mode itself stays transient: after the Tray is
+  closed, re-enable it or pass `--force-always-on`. The **Restart** entry of
+  the Tray menu keeps a manual bridge that is running or being retried.
+
 ## 1.2.2
 
 ### Highlights
