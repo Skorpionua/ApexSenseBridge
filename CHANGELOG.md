@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Manual bridge: wait for the controller indefinitely.** The new "Wait for
+  controller indefinitely" toggle (home dashboard, inside the manual-bridge
+  tile) keeps the forced manual bridge armed when the controller is off or
+  the session dies. While the controller is not found, the Tray retries
+  after 2 s, 4 s and 8 s, then every 15 s, and the dashboard shows "Waiting
+  for controller". It retries until the controller reappears or the user
+  turns manual bridge off. A start failure of another kind is retried every
+  10 s and stops the retries once three attempts in a row have failed. The
+  Tray notifies about an identity-check failure once per wait, not at every
+  retry. The toggle persists across Tray restarts. The manual-bridge mode
+  itself stays transient: after the Tray is closed, re-enable it or pass
+  `--force-always-on`. The **Restart** entry of the Tray menu keeps a manual
+  bridge that is running or waiting for the controller.
+
 ## 1.2.2
 
 ### Highlights

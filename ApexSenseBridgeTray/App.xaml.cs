@@ -388,26 +388,46 @@ namespace ApexSenseBridgeTray
         private void StartForcedAlwaysOnSession()
         {
             var sessionTitle = LocalizationManager.Get("Loc_ManualBridgeGameTitle");
+            // This start owns the first session: supervision stays off until it ends.
+            monitorService.UserStartInProgress = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
                     if (sessionManager.AutomaticActivationBlocked)
                         sessionManager.StopSession("Fresh manual activation requested");
+                    monitorService.ResetManualBridgeSupervision();
+                    monitorService.ManualBridgeSessionTitle = sessionTitle;
                     string error;
-                    if (!sessionManager.StartSession(sessionTitle, "standard", settings, out error))
+                    int exitCode;
+                    if (!sessionManager.StartSession(sessionTitle, "standard", settings, 0, out error, out exitCode))
                     {
-                        settings.ForcedProfile = "none";
-                        AppLog.WriteLine("tray_detection.log",
-                            "--force-always-on could not start the bridge (" + error +
-                            "). Automatic detection resumes.");
-                        monitorService.ForceCheck();
+                        if (settings.ManualBridgeWaitForever &&
+                            exitCode == StartRetryPolicy.IdentityCheckFailedExitCode)
+                        {
+                            // Keep the mode armed; supervision will retry when the controller returns.
+                            monitorService.MarkManualBridgeFailureAnnounced(error);
+                            AppLog.WriteLine("tray_detection.log",
+                                "--force-always-on: controller not found, supervision will retry.");
+                        }
+                        else
+                        {
+                            settings.ForcedProfile = "none";
+                            AppLog.WriteLine("tray_detection.log",
+                                "--force-always-on could not start the bridge (" + error +
+                                "). Automatic detection resumes.");
+                            monitorService.ForceCheck();
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
                     settings.ForcedProfile = "none";
                     AppLog.WriteLine("tray_crash.log", "[ForceAlwaysOn] " + ex);
+                }
+                finally
+                {
+                    monitorService.UserStartInProgress = false;
                 }
             });
         }
@@ -646,7 +666,9 @@ namespace ApexSenseBridgeTray
                 bool dashboardWasOpen = false;
                 try { dashboardWasOpen = dashboardWindow != null && dashboardWindow.IsVisible; } catch { }
                 if (dashboardWasOpen) arguments += " --show";
-                if (sessionManager != null && sessionManager.IsSessionActive && settings.ForcedProfile == "standard") arguments += " --force-always-on";
+                // A manual bridge that waits for the controller has no active session.
+                if (sessionManager != null && settings.ForcedProfile == "standard" &&
+                    (sessionManager.IsSessionActive || settings.ManualBridgeWaitForever)) arguments += " --force-always-on";
 
                 Process.Start(new ProcessStartInfo(exe, arguments)
                 {

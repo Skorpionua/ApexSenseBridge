@@ -47,6 +47,15 @@ namespace ApexSenseBridgeTray.Services
         private DateTime nextForegroundCheckUtc;
         private DateTime nextPreparedLaunchCheckUtc;
 
+        // Manual-bridge "wait forever" supervision state (guarded by sessionStateLock).
+        private string manualBridgeSessionTitle;
+        private DateTime manualBridgeNextRetryUtc = DateTime.MinValue;
+        private int manualBridgeConsecutiveFailures;
+        private bool manualBridgeSupervisionPending;
+        private bool manualBridgeSupervising;
+        private int manualBridgeLastFailureExitCode;
+        private readonly HashSet<string> manualBridgeAnnouncedReasons = new HashSet<string>(StringComparer.Ordinal);
+
         public event Action<SupportedGame, string> GameDetected;
         public event Action<string> GameExited;
         public event Action<SupportedGame> ManualFixRequired;
@@ -60,6 +69,39 @@ namespace ApexSenseBridgeTray.Services
         public bool HasPreparedLaunch
         {
             get { lock (sessionStateLock) return preparedLaunch.IsActive; }
+        }
+
+        public bool IsManualBridgeSupervising
+        {
+            get { lock (sessionStateLock) return manualBridgeSupervising; }
+        }
+
+        public bool IsManualBridgeSupervisionPending
+        {
+            get { lock (sessionStateLock) return manualBridgeSupervisionPending; }
+        }
+
+        public int LastManualBridgeFailureExitCode
+        {
+            get { lock (sessionStateLock) return manualBridgeLastFailureExitCode; }
+        }
+
+        // Every start that arms the manual bridge sets the title. Supervision
+        // does nothing before that.
+        public string ManualBridgeSessionTitle
+        {
+            get { lock (sessionStateLock) return manualBridgeSessionTitle; }
+            set { lock (sessionStateLock) manualBridgeSessionTitle = value; }
+        }
+
+        private bool userStartInProgress;
+
+        // Set while the Tray starts a session itself, so a supervision retry
+        // does not race that start for the session.
+        public bool UserStartInProgress
+        {
+            get { lock (sessionStateLock) return userStartInProgress; }
+            set { lock (sessionStateLock) userStartInProgress = value; }
         }
 
         public void TrackPreparedLaunch(string executablePath, string sessionTitle, uint processId)
@@ -76,6 +118,26 @@ namespace ApexSenseBridgeTray.Services
         public void CancelPreparedLaunch()
         {
             lock (sessionStateLock) preparedLaunch.Clear();
+        }
+
+        public void ResetManualBridgeSupervision()
+        {
+            lock (sessionStateLock)
+            {
+                manualBridgeNextRetryUtc = DateTime.MinValue;
+                manualBridgeConsecutiveFailures = 0;
+                manualBridgeSupervisionPending = false;
+                manualBridgeSupervising = false;
+                manualBridgeLastFailureExitCode = 0;
+                manualBridgeAnnouncedReasons.Clear();
+            }
+        }
+
+        // Call only after the user has seen this identity failure: supervision
+        // stays silent about it until the next reset or started session.
+        public void MarkManualBridgeFailureAnnounced(string reason)
+        {
+            lock (sessionStateLock) manualBridgeAnnouncedReasons.Add(reason ?? string.Empty);
         }
 
         public void RetryPausedStarts()
@@ -255,6 +317,123 @@ namespace ApexSenseBridgeTray.Services
             ThreadPool.QueueUserWorkItem(_ => OnPollTick(null));
         }
 
+        /// <summary>
+        /// Restarts a dead manual-bridge session when "wait forever" is enabled.
+        /// Called from the poll tick before the AutoDetectGames early-return so
+        /// supervision works even with automatic detection disabled.
+        /// </summary>
+        private void TrySuperviseManualBridge()
+        {
+            if (settings == null || !settings.ManualBridgeWaitForever) return;
+            if (!IsManualBridgeMode()) return;
+            if (sessionManager.IsSessionActive || sessionManager.IsBusy) return;
+            if (sessionManager.HasExternalSession) return;
+
+            string title;
+            HashSet<string> announcedReasons;
+            lock (sessionStateLock)
+            {
+                // Read the hold and the title together: a start sets the hold first,
+                // so no attempt begins between that start arming the bridge and running.
+                if (userStartInProgress || manualBridgeSessionTitle == null) return;
+                if (manualBridgeSupervisionPending) return;
+                if (DateTime.UtcNow < manualBridgeNextRetryUtc) return;
+                manualBridgeSupervisionPending = true;
+                title = manualBridgeSessionTitle;
+                announcedReasons = new HashSet<string>(manualBridgeAnnouncedReasons, StringComparer.Ordinal);
+            }
+
+            string error;
+            int exitCode;
+            bool started;
+            try
+            {
+                // A previous unexpected exit can leave recovery blocked;
+                // StartSession would refuse with RecoveryBusy.
+                if (sessionManager.AutomaticActivationBlocked)
+                    sessionManager.StopSession("Manual bridge supervision: clearing recovery block");
+
+                // The Tray notifies about an identity failure once, not on every retry.
+                started = sessionManager.StartSession(
+                    title, "standard", settings, 0,
+                    (code, reason) => code == StartRetryPolicy.IdentityCheckFailedExitCode &&
+                                      announcedReasons.Contains(reason ?? string.Empty),
+                    out error, out exitCode);
+            }
+            catch (Exception ex)
+            {
+                started = false;
+                error = ex.Message;
+                exitCode = -1;
+            }
+
+            bool shouldStopOrphan = false;
+            string logMessage = null;
+
+            lock (sessionStateLock)
+            {
+                manualBridgeSupervisionPending = false;
+
+                if (started)
+                {
+                    manualBridgeAnnouncedReasons.Clear();
+                    // The user can disable manual bridge while StartSession
+                    // blocks; stop the orphaned session.
+                    if (!IsManualBridgeMode())
+                    {
+                        shouldStopOrphan = true;
+                        manualBridgeSupervising = false;
+                        logMessage = "Manual bridge supervision: manual bridge was disabled during the start, stopping the session.";
+                    }
+                    else
+                    {
+                        // MinValue lets the next tick retry; MaxValue would
+                        // stop the cycle forever.
+                        manualBridgeConsecutiveFailures = 0;
+                        manualBridgeNextRetryUtc = DateTime.MinValue;
+                        manualBridgeSupervising = false;
+                        manualBridgeLastFailureExitCode = 0;
+                        logMessage = "Manual bridge supervision: session restarted successfully.";
+                    }
+                }
+                else if (exitCode == 0 && (sessionManager.IsSessionActive || sessionManager.IsBusy))
+                {
+                    // Transient rejection: another start owns the engine right
+                    // now; retry on the next tick without counting a failure.
+                    manualBridgeNextRetryUtc = DateTime.MinValue;
+                    logMessage = "Manual bridge supervision: start rejected, deferred to the next tick.";
+                }
+                else
+                {
+                    bool identity = exitCode == StartRetryPolicy.IdentityCheckFailedExitCode;
+                    if (identity) manualBridgeAnnouncedReasons.Add(error ?? string.Empty);
+                    manualBridgeLastFailureExitCode = exitCode == 0 ? -1 : exitCode;
+                    manualBridgeConsecutiveFailures++;
+                    bool giveUp = StartRetryPolicy.ManualBridgeGiveUp(manualBridgeLastFailureExitCode, manualBridgeConsecutiveFailures);
+                    manualBridgeSupervising = !giveUp;
+                    if (giveUp)
+                        manualBridgeNextRetryUtc = DateTime.MaxValue;
+                    else if (identity)
+                        manualBridgeNextRetryUtc = DateTime.UtcNow.AddSeconds(
+                            StartRetryPolicy.ManualBridgeRetryDelaySeconds(manualBridgeConsecutiveFailures));
+                    else
+                        manualBridgeNextRetryUtc = DateTime.UtcNow.AddSeconds((int)StartRetryPolicy.RetryDelay.TotalSeconds);
+                    logMessage = identity
+                        ? string.Format(CultureInfo.InvariantCulture,
+                            "Manual bridge supervision: controller not found (attempt {0}).",
+                            manualBridgeConsecutiveFailures)
+                        : string.Format(CultureInfo.InvariantCulture,
+                            "Manual bridge supervision: start failed (code {0}): {1}",
+                            exitCode, error);
+                }
+            }
+
+            if (logMessage != null) LogDetection(logMessage);
+            // SessionErrorMessage translates this exact reason for the dashboard.
+            if (shouldStopOrphan)
+                sessionManager.StopSession("Manual bridge disabled");
+        }
+
         private void OnPollTick(object state)
         {
             if (isDisposed) return;
@@ -268,6 +447,10 @@ namespace ApexSenseBridgeTray.Services
             {
                 PruneExitedTrackedProcesses();
                 PruneStartRetries();
+
+                // Manual-bridge supervision: placed before the AutoDetectGames
+                // early-return so it works even with detection off.
+                TrySuperviseManualBridge();
 
                 if (!IsManualBridgeMode()) CancelPreparedLaunch();
                 else if (DateTime.UtcNow >= nextPreparedLaunchCheckUtc)

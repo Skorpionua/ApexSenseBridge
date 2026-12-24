@@ -383,6 +383,7 @@ namespace ApexSenseBridgeTray
             if (!navigableOnly || PnlSessionRecovery == null || PnlSessionRecovery.Visibility != Visibility.Visible)
             {
                 if (TileManualBridge != null) items.Add(TileManualBridge);
+                if (PnlManualBridgeWait != null) items.Add(PnlManualBridgeWait);
                 if (TileJumpGames != null) items.Add(TileJumpGames);
                 if (TileJumpLearned != null) items.Add(TileJumpLearned);
             }
@@ -739,6 +740,16 @@ namespace ApexSenseBridgeTray
                 if (currentTabIndex == 0)
                 {
                     if (dashboardNavRow == 1) SetDashboardNav(0, dashboardJumpCol);
+                    else if (dashboardNavRow == 0)
+                    {
+                        var items = GetDashboardActionItems();
+                        var current = dashboardJumpCol >= 0 && dashboardJumpCol < items.Length ? items[dashboardJumpCol] : null;
+                        if (current == PnlManualBridgeWait)
+                        {
+                            int tileCol = Array.IndexOf(items, TileManualBridge);
+                            if (tileCol >= 0) SetDashboardNav(0, tileCol);
+                        }
+                    }
                 }
                 else if (currentTabIndex == 1)
                 {
@@ -769,7 +780,15 @@ namespace ApexSenseBridgeTray
         {
                 if (currentTabIndex == 0)
                 {
-                    if (dashboardNavRow == 0) SetDashboardNav(1, dashboardShelfIndex);
+                    if (dashboardNavRow == 0)
+                    {
+                        var items = GetDashboardActionItems();
+                        var current = dashboardJumpCol >= 0 && dashboardJumpCol < items.Length ? items[dashboardJumpCol] : null;
+                        int waitCol = current == TileManualBridge && PnlManualBridgeWait != null && PnlManualBridgeWait.Visibility == Visibility.Visible
+                            ? Array.IndexOf(items, PnlManualBridgeWait) : -1;
+                        if (waitCol >= 0) SetDashboardNav(0, waitCol);
+                        else SetDashboardNav(1, dashboardShelfIndex);
+                    }
                 }
                 else if (currentTabIndex == 1)
                 {
@@ -1042,6 +1061,7 @@ namespace ApexSenseBridgeTray
                     if (item == TileManualBridge) OnToggleManualBridgeClick(null, null);
                     else if (item == TileJumpGames) SetCurrentTab(1);
                     else if (item == TileJumpLearned) SetCurrentTab(2);
+                    else if (item == PnlManualBridgeWait) OnToggleManualBridgeWaitClick(null, null);
                     else if (item is Button button) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
                 else
@@ -1460,14 +1480,24 @@ namespace ApexSenseBridgeTray
             bool interrupted = recovery != null && recovery.Pending && !recovery.Resuming && external == null;
             bool controllerLost = external != null ? external.ControllerLost : isActive && sessionManager.ControllerLost;
             bool waitingForController = !interrupted && EngineSessionManager.IsWaitingForController(phase, controllerLost);
-            bool activeStyle = anyActive && !waitingForController;
+            int supervisionFailureCode = monitorService != null ? monitorService.LastManualBridgeFailureExitCode : 0;
+            bool identityWait = supervisionFailureCode == 0 || supervisionFailureCode == StartRetryPolicy.IdentityCheckFailedExitCode;
+            // The waiting state covers a supervised attempt in flight and the backoff
+            // between attempts; a user-started session owns the dashboard instead.
+            bool supervisionWaiting = settings != null && settings.ManualBridgeWaitForever && settings.ForcedProfile == "standard" &&
+                identityWait && monitorService != null && !monitorService.UserStartInProgress &&
+                (monitorService.IsManualBridgeSupervisionPending ||
+                 (monitorService.IsManualBridgeSupervising && !isActive && external == null));
+            bool activeStyle = anyActive && !waitingForController && !supervisionWaiting;
             if (BadgeDashboardStatus != null)
             {
                 BadgeDashboardStatus.Background = (Brush)FindResource(activeStyle ? "BadgeActiveBg" : "BadgeStandbyBg");
             }
             if (TxtDashboardStatus != null)
             {
-                TxtDashboardStatus.Text = LocalizationManager.Get(EngineSessionManager.SessionStatusKey(phase, controllerLost, interrupted));
+                TxtDashboardStatus.Text = supervisionWaiting
+                    ? LocalizationManager.Get("Loc_SessionControllerLost")
+                    : LocalizationManager.Get(EngineSessionManager.SessionStatusKey(phase, controllerLost, interrupted));
                 TxtDashboardStatus.Foreground = (Brush)FindResource(activeStyle ? "BadgeActiveFg" : "BadgeStandbyFg");
             }
 
@@ -1481,7 +1511,11 @@ namespace ApexSenseBridgeTray
                 string profile = external != null ? external.Profile : unknownExternal ? null : sessionManager != null ? sessionManager.ActiveProfile : null;
                 string selectedController = external != null ? external.Controller : unknownExternal ? null : sessionManager != null ? sessionManager.ActiveController : null;
                 string owner = external != null ? external.Owner : unknownExternal ? LocalizationManager.Get("Loc_ExternalOwner") : recovery != null && recovery.Pending ? recovery.Owner : (isActive || phase == "Starting") ? "Tray" : null;
-                string reason = external != null ? (external.Phase == SessionPhase.Ready ? null : external.Message) : unknownExternal ? null : sessionManager != null ? sessionManager.LastReason : null;
+                // The Starting-phase engine message is progress, not a failure reason;
+                // the status badge already carries the session state.
+                string reason = external != null
+                    ? (external.Phase == SessionPhase.Ready || external.Phase == SessionPhase.Starting ? null : external.Message)
+                    : unknownExternal ? null : sessionManager != null ? sessionManager.LastReason : null;
                 string profileText = string.IsNullOrWhiteSpace(profile) || profile == "none" ? null : profile;
                 string controllerText = string.IsNullOrWhiteSpace(selectedController) ? null : selectedController;
                 string ownerText = string.IsNullOrWhiteSpace(owner) ? null : owner;
@@ -1494,15 +1528,18 @@ namespace ApexSenseBridgeTray
                     if (readable != reason && !reason.StartsWith("Loc_"))
                         details += "\n" + reason;
                 }
-                string waitingText = waitingForController && readable == null ? LocalizationManager.Get("Loc_SessionControllerLostHint") : null;
-                string hintText = readable ?? waitingText;
+                string waitingText = supervisionWaiting
+                    ? LocalizationManager.Get("Loc_ManualBridgeWaitingInfo")
+                    : (waitingForController && readable == null) ? LocalizationManager.Get("Loc_SessionControllerLostHint") : null;
+                string hintText = supervisionWaiting ? waitingText : (readable ?? waitingText);
                 if (BtnRetryStart != null)
                     BtnRetryStart.Visibility = !isActive && external == null && sessionManager != null &&
                         (sessionManager.CanRetryHidHideBusy || (monitorService != null && monitorService.HasPausedAutomaticStart))
                         ? Visibility.Visible : Visibility.Collapsed;
-                // Idle home stays clean; chips appear for a live, starting, failed or interrupted session.
-                bool showDetails = anyActive || phase == "Starting" || phase == "Failed" || readable != null ||
-                    (recovery != null && (recovery.Pending || recovery.Recovered));
+                // Idle home stays clean; chips appear for a live, starting, failed or interrupted
+                // session and stay hidden while the dashboard holds the waiting state.
+                bool showDetails = !supervisionWaiting && (anyActive || phase == "Starting" || phase == "Failed" || readable != null ||
+                    (recovery != null && (recovery.Pending || recovery.Recovered)));
                 SetSessionChip(ChipSessionOwner, TxtSessionOwner, ownerText);
                 SetSessionChip(ChipSessionProfile, TxtSessionProfile, profileText);
                 SetSessionChip(ChipSessionController, TxtSessionController, controllerText);
@@ -1589,7 +1626,10 @@ namespace ApexSenseBridgeTray
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             string error = null;
             BtnResumeSession.IsEnabled = false;
-            bool success = await Task.Run(() => sessionManager.ResumeSession(settings, out error));
+            BeginUserSessionStart();
+            bool success = false;
+            try { success = await Task.Run(() => sessionManager.ResumeSession(settings, out error)); }
+            finally { EndUserSessionStart(); }
             if (!success) MessageBox.Show(this, SessionErrorMessage.Localize(error),
                 "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
             UpdateDashboardStatus();
@@ -1598,6 +1638,7 @@ namespace ApexSenseBridgeTray
         private async void OnRetryStartClick(object sender, RoutedEventArgs e)
         {
             if (sessionManager == null || settings == null) return;
+            BeginUserSessionStart();
             BtnRetryStart.IsEnabled = false;
             try
             {
@@ -1611,6 +1652,7 @@ namespace ApexSenseBridgeTray
             }
             finally
             {
+                EndUserSessionStart();
                 BtnRetryStart.IsEnabled = true;
                 UpdateDashboardStatus();
             }
@@ -1625,21 +1667,63 @@ namespace ApexSenseBridgeTray
         private void UpdateManualBridgeTile()
         {
             bool isManual = settings != null && settings.ForcedProfile == "standard";
-            if (BadgeManualBridgeToggle != null)
+            UpdateSettingToggle(BadgeManualBridgeToggle, DotManualBridgeToggle, isManual);
+            UpdateManualBridgeWaitTile();
+        }
+
+        private void UpdateManualBridgeWaitTile()
+        {
+            bool isManual = settings != null && settings.ForcedProfile == "standard";
+            bool wasVisible = PnlManualBridgeWait != null && PnlManualBridgeWait.Visibility == Visibility.Visible;
+            if (PnlManualBridgeWait != null)
+                PnlManualBridgeWait.Visibility = isManual ? Visibility.Visible : Visibility.Collapsed;
+            bool wait = settings != null && settings.ManualBridgeWaitForever;
+            UpdateSettingToggle(BadgeManualBridgeWaitToggle, DotManualBridgeWaitToggle, wait);
+            // Hiding the toggle while gamepad focus is on it would leave the
+            // dashboard nav column past the end. Re-clamp it.
+            if (wasVisible && !isManual && isGamepadMode && currentTabIndex == 0 && dashboardNavRow == 0)
             {
-                BadgeManualBridgeToggle.Background = isManual ? (Brush)FindResource("PlayStationBlue") : (Brush)FindResource("ControlBackground");
-            }
-            if (DotManualBridgeToggle != null)
-            {
-                DotManualBridgeToggle.HorizontalAlignment = isManual ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-                DotManualBridgeToggle.Margin = isManual ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
-                DotManualBridgeToggle.Fill = isManual ? Brushes.White : (Brush)FindResource("TextMuted");
+                var navItems = GetDashboardActionItems();
+                if (navItems.Length > 0 && dashboardJumpCol >= navItems.Length)
+                    SetDashboardNav(0, navItems.Length - 1);
             }
         }
 
         private void OnToggleManualBridgeClick(object sender, MouseButtonEventArgs e)
         {
             ToggleManualBridge();
+        }
+
+        private void SetManualBridgeSessionTitle()
+        {
+            if (monitorService != null)
+                monitorService.ManualBridgeSessionTitle = LocalizationManager.Get("Loc_ManualBridgeGameTitle");
+        }
+
+        // A start by the user holds the supervision retries off: call EndUserSessionStart
+        // in a finally. The hold is set before the title, which is what lets supervision start.
+        private void BeginUserSessionStart()
+        {
+            if (monitorService == null) return;
+            monitorService.UserStartInProgress = true;
+            monitorService.ResetManualBridgeSupervision();
+            SetManualBridgeSessionTitle();
+        }
+
+        private void EndUserSessionStart()
+        {
+            if (monitorService != null) monitorService.UserStartInProgress = false;
+        }
+
+        private void OnToggleManualBridgeWaitClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e != null) e.Handled = true;
+            if (settings == null) return;
+            settings.ManualBridgeWaitForever = !settings.ManualBridgeWaitForever;
+            settings.Save();
+            monitorService?.ResetManualBridgeSupervision();
+            SetManualBridgeSessionTitle();
+            UpdateDashboardStatus();
         }
 
         private async void OnPreparedLaunchClick(object sender, RoutedEventArgs e)
@@ -1666,6 +1750,7 @@ namespace ApexSenseBridgeTray
             if (picker.ShowDialog(this) != true) return;
 
             monitorService?.CancelPreparedLaunch();
+            BeginUserSessionStart();
             if (replaceCurrent && sessionManager.IsSessionActive)
             {
                 settings.ForcedProfile = "standard";
@@ -1674,6 +1759,7 @@ namespace ApexSenseBridgeTray
                 finally { preparedLaunchPending = false; }
                 if (sessionManager.IsSessionActive || sessionManager.IsBusy)
                 {
+                    EndUserSessionStart();
                     UpdateDashboardStatus();
                     return;
                 }
@@ -1696,7 +1782,11 @@ namespace ApexSenseBridgeTray
             {
                 started = await Task.Run(() => sessionManager.StartSession(title, profile, settings, slot, out error));
             }
-            finally { preparedLaunchPending = false; }
+            finally
+            {
+                preparedLaunchPending = false;
+                EndUserSessionStart();
+            }
             if (!started)
             {
                 settings.ForcedProfile = "none";
@@ -1741,32 +1831,53 @@ namespace ApexSenseBridgeTray
 
             if (enable)
             {
-                if (sessionManager != null && sessionManager.AutomaticActivationBlocked)
-                    sessionManager.StopSession("Fresh manual activation requested");
-                if (sessionManager != null && sessionManager.IsSessionActive)
+                BeginUserSessionStart();
+                try
                 {
-                    MessageBox.Show(this, LocalizationManager.Get("Loc_PreparedLaunchBusy"),
-                        "ApexSenseBridge", MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                    return;
-                }
-                settings.ForcedProfile = "standard";
-                settings.Save();
-                if (sessionManager != null && !sessionManager.IsSessionActive)
-                {
-                    string error;
-                    if (!sessionManager.StartSession(LocalizationManager.Get("Loc_ManualBridgeGameTitle"), "standard", settings, out error))
+                    if (sessionManager != null && sessionManager.AutomaticActivationBlocked)
+                        sessionManager.StopSession("Fresh manual activation requested");
+                    if (sessionManager != null && sessionManager.IsSessionActive)
                     {
-                        settings.ForcedProfile = "none";
-                        settings.Save();
-                        MessageBox.Show(this, SessionErrorMessage.Localize(error), "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        MessageBox.Show(this, LocalizationManager.Get("Loc_PreparedLaunchBusy"),
+                            "ApexSenseBridge", MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        return;
                     }
+                    settings.ForcedProfile = "standard";
+                    settings.Save();
+                    if (sessionManager != null && !sessionManager.IsSessionActive)
+                    {
+                        string error;
+                        int exitCode;
+                        if (!sessionManager.StartSession(LocalizationManager.Get("Loc_ManualBridgeGameTitle"), "standard", settings, 0, out error, out exitCode))
+                        {
+                            if (settings.ManualBridgeWaitForever &&
+                                exitCode == StartRetryPolicy.IdentityCheckFailedExitCode)
+                            {
+                                // Keep the mode armed; supervision retries when the controller returns.
+                                monitorService?.MarkManualBridgeFailureAnnounced(error);
+                                MessageBox.Show(this, LocalizationManager.Get("Loc_ManualBridgeWaitingInfo"),
+                                    "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Information);
+                            }
+                            else
+                            {
+                                settings.ForcedProfile = "none";
+                                settings.Save();
+                                MessageBox.Show(this, SessionErrorMessage.Localize(error), "ApexSenseBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    EndUserSessionStart();
                 }
             }
             else
             {
                 settings.ForcedProfile = "none";
                 settings.Save();
+                monitorService?.ResetManualBridgeSupervision();
                 if (sessionManager != null && sessionManager.IsSessionActive)
                     sessionManager.StopSession("Manual bridge disabled");
                 monitorService?.ForceCheck();
