@@ -44,6 +44,7 @@ jobs:
           }
 
       - name: Build Engine, Tray, Playnite Extension and Offline Installer
+        id: build
         shell: powershell
         run: |
           .\scripts\build-installer.ps1
@@ -58,6 +59,26 @@ jobs:
       - name: Tray settings UI test
         shell: cmd
         run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File scripts\test-tray-controller-settings.ps1
+
+      - name: Manual bridge wait row test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File scripts\test-tray-manual-bridge-wait.ps1
+
+      - name: Tray window test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File scripts\test-tray-window.ps1
+
+      - name: Tray home shelf test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File scripts\test-tray-home-shelf.ps1
+
+      - name: Tray main window shown test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: powershell -STA -NoProfile -ExecutionPolicy Bypass -File scripts\test-tray-windows-shown.ps1 -Window main
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
